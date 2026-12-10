@@ -36,7 +36,7 @@ const commands = [
     .toJSON(),
   new SlashCommandBuilder()
     .setName("setup")
-    .setDescription("ตั้งค่า Ticketsl")
+    .setDescription("ตั้งค่าระบบ Ticket")
     .addSubcommand(sub => sub
       .setName("tickets")
       .setDescription("ตั้งค่า Embed")
@@ -44,7 +44,7 @@ const commands = [
       .addStringOption(o => o.setName("description").setDescription("รายละเอียด Embed").setMaxLength(4000))
       .addStringOption(o => o.setName("image").setDescription("URL รูปภาพหลัก").setMaxLength(500))
       .addStringOption(o => o.setName("color").setDescription("สี Hex เช่น #5865F2").setMaxLength(7))
-      .addStringOption(o => o.setName("footer").setDescription("ข้อความ Footer.setMaxLength(2048))
+      .addStringOption(o => o.setName("footer").setDescription("ข้อความ Footer").setMaxLength(2048))
       .addStringOption(o => o.setName("footer_image").setDescription("URL รูป Footer").setMaxLength(500)))
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .toJSON()
@@ -61,4 +61,3 @@ const rest = new REST({ version: "10" }).setToken(process.env.DISCORD_TOKEN);
     process.exit(1);
   }
 })();
-                                                   
