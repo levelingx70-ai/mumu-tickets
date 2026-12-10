@@ -1,6 +1,7 @@
 require("dotenv").config();
 const fs = require("node:fs");
 const path = require("node:path");
+const http = require("node:http");
 const {
   Client, GatewayIntentBits, Partials, Events,
   EmbedBuilder, ActionRowBuilder, StringSelectMenuBuilder,
@@ -324,6 +325,21 @@ client.on(Events.InteractionCreate, async interaction => {
       else await interaction.reply({ content: message, ephemeral: true }).catch(() => {});
     }
   }
+});
+
+// Render Web Service ต้องมี HTTP server ที่ bind กับ PORT ที่ Render กำหนด
+const PORT = Number(process.env.PORT) || 3000;
+const healthServer = http.createServer((req, res) => {
+  if (req.url === "/" || req.url === "/health") {
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("MUMU Ticket Bot is running");
+    return;
+  }
+  res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+  res.end("Not Found");
+});
+healthServer.listen(PORT, "0.0.0.0", () => {
+  console.log(`Health server listening on port ${PORT}`);
 });
 
 client.login(process.env.DISCORD_TOKEN);
