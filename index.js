@@ -34,6 +34,12 @@ function saveData() {
 function guildData(guildId) {
   data[guildId] ||= { nextTicketNumber: 1, settings: {} };
   data[guildId].settings ||= {};
+  const st = data[guildId].settings;
+  if (!Array.isArray(st.supportRoleIds)) st.supportRoleIds = [];
+  if (st.supportRoleId) { // ย้ายค่ายศเดี่ยวแบบเก่าเข้ารายการใหม่
+    if (!st.supportRoleIds.includes(st.supportRoleId)) st.supportRoleIds.push(st.supportRoleId);
+    delete st.supportRoleId;
+  }
   data[guildId].nextTicketNumber ||= 1;
   return data[guildId];
 }
@@ -158,7 +164,7 @@ async function makeTranscript(channel) {
 
 function isStaff(interaction, settings) {
   return Boolean(interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels) ||
-    (settings.supportRoleId && interaction.member?.roles?.cache?.has(settings.supportRoleId)));
+    settings.supportRoleIds.some(id => interaction.member?.roles?.cache?.has(id)));
 }
 
 client.once(Events.ClientReady, async readyClient => {
@@ -171,7 +177,6 @@ client.on(Events.ShardError, error => console.error("Shard error:", error));
 process.on("unhandledRejection", error => console.error("Unhandled rejection:", error));
 process.on("uncaughtException", error => console.error("Uncaught exception:", error));
 
-// ล้าง draft ที่ค้างเกิน 30 นาที
 setInterval(() => {
   const limit = Date.now() - 30 * 60 * 1000;
   for (const [id] of drafts) {
@@ -179,6 +184,7 @@ setInterval(() => {
   }
 }, 10 * 60 * 1000).unref();
 
+const MAX_SUPPORT_ROLES = 10;
 const creatingTickets = new Set();
 const closingChannels = new Set();
 const ticketCooldown = new Map();
@@ -202,7 +208,7 @@ client.on(Events.MessageCreate, async message => {
     if (!getTicketInfo(message.channel)) return;
     const settings = guildData(message.guild.id).settings;
     if (message.member.permissions.has(PermissionFlagsBits.ManageChannels) ||
-      (settings.supportRoleId && message.member.roles.cache.has(settings.supportRoleId))) return;
+      settings.supportRoleIds.some(id => message.member.roles.cache.has(id))) return;
 
     const now = Date.now();
     const rec = msgLog.get(message.author.id) || { times: [], strikes: 0, last: now };
@@ -253,17 +259,38 @@ client.on(Events.InteractionCreate, async interaction => {
           store.settings.categoryId = channel.id; saveData();
           return interaction.reply({ content: `ตั้งหมวดหมู่ Ticket เป็น ${channel} เรียบร้อยแล้ว`, flags: MessageFlags.Ephemeral });
         }
-        if (group === "role" && sub === "tickets") {
-          const role = interaction.options.getRole("role", true);
-          store.settings.supportRoleId = role.id; saveData();
-          return interaction.reply({ content: `ตั้ง Role แอดมิน Ticket เป็น ${role} เรียบร้อยแล้ว`, flags: MessageFlags.Ephemeral });
+        if (group === "role") {
+          const list = store.settings.supportRoleIds;
+          if (sub === "tickets") {
+            const roles = ["role", "role2", "role3", "role4", "role5"].map(n => interaction.options.getRole(n)).filter(Boolean);
+            const added = [], skipped = [];
+            for (const r of roles) {
+              if (r.id === interaction.guildId || list.includes(r.id) || added.includes(r.id) || list.length + added.length >= MAX_SUPPORT_ROLES) skipped.push(r.id);
+              else added.push(r.id);
+            }
+            list.push(...added); saveData();
+            const fmt = ids => ids.map(id => `<@&${id}>`).join(" ");
+            return interaction.reply({
+              content: `${added.length ? `เพิ่ม Role แอดมิน Ticket: ${fmt(added)}\n` : ""}${skipped.length ? `ข้าม (มีอยู่แล้ว/@everyone/เกิน ${MAX_SUPPORT_ROLES} ยศ): ${fmt(skipped)}\n` : ""}Role ทั้งหมดตอนนี้: ${list.length ? fmt(list) : "ไม่มี"}`,
+              flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] }
+            });
+          }
+          if (sub === "remove") {
+            const role = interaction.options.getRole("role", true);
+            if (!list.includes(role.id)) return interaction.reply({ content: "Role นี้ไม่ได้อยู่ในรายการแอดมิน Ticket", flags: MessageFlags.Ephemeral });
+            list.splice(list.indexOf(role.id), 1); saveData();
+            return interaction.reply({ content: `ลบ <@&${role.id}> ออกจาก Role แอดมิน Ticket แล้ว`, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+          }
+          if (sub === "list") {
+            return interaction.reply({ content: list.length ? `Role แอดมิน Ticket: ${list.map(id => `<@&${id}>`).join(" ")}` : "ยังไม่ได้ตั้ง Role แอดมิน Ticket", flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+          }
         }
         if (group === "log" && sub === "tickets") {
           const channel = interaction.options.getChannel("channel", true);
           store.settings.logChannelId = channel.id; saveData();
           return interaction.reply({ content: `ตั้งห้อง Log เป็น ${channel} เรียบร้อยแล้ว`, flags: MessageFlags.Ephemeral });
         }
-        return interaction.reply({ content: "ไม่รู้จักคำสั่งย่อยนี้ กรุณาลองใหม่อีกครั้ง", flags: MessageFlags.Ephemeral });
+        return interaction.reply({ content: "ไม่รู้จักคำสั่งนี้ กรุณาลองใหม่อีกครั้ง", flags: MessageFlags.Ephemeral });
       }
 
       if (interaction.commandName === "setup" && interaction.options.getSubcommand() === "tickets") {
@@ -342,7 +369,7 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (interaction.isStringSelectMenu() && interaction.customId === "ticket:create") {
       const selected = interaction.values[0];
-      if (selected === "clear") return interaction.reply({ content: "ล้างตัวเลือกเรียบร้อยแล้ว", flags: MessageFlags.Ephemeral });
+      if (selected === "clear") return interaction.update({ components: panelComponents() });
       const type = TYPES[selected];
       if (!type) return interaction.reply({ content: "ไม่พบประเภท Ticket นี้", flags: MessageFlags.Ephemeral });
       const store = guildData(interaction.guildId);
@@ -354,7 +381,7 @@ client.on(Events.InteractionCreate, async interaction => {
       if (cooldownLeft > 0) return interaction.reply({ content: `กรุณารออีก ${Math.ceil(cooldownLeft / 1000)} วินาที ก่อนเปิด Ticket ใหม่`, flags: MessageFlags.Ephemeral });
       const me = interaction.guild.members.me;
       if (!me?.permissions.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ManageChannels])) {
-        return interaction.reply({ content: "บอทไม่มีสิทธิ์จัดการห้อง กรุณาแจ้งผู้ดูแลเซิร์ฟเวอร์", flags: MessageFlags.Ephemeral });
+        return interaction.reply({ content: "บอทไม่มีสิทธิ์จัดการห้อง กรุณาแจ้งหัวดิส", flags: MessageFlags.Ephemeral });
       }
       creatingTickets.add(interaction.user.id);
       try {
@@ -362,11 +389,12 @@ client.on(Events.InteractionCreate, async interaction => {
       const categoryId = settings.categoryId || null;
       if (categoryId) {
         const category = await interaction.guild.channels.fetch(categoryId).catch(() => null);
-        if (!category || category.type !== ChannelType.GuildCategory) return interaction.editReply({ content: "หมวดหมู่ Ticket ไม่ถูกต้อง กรุณาแจ้งผู้ดูแลเซิร์ฟเวอร์" });
+        if (!category || category.type !== ChannelType.GuildCategory) return interaction.editReply({ content: "หมวดหมู่ Ticket ไม่ถูกต้อง กรุณาแจ้งหัวดิส" });
       }
       const ticketNumber = store.nextTicketNumber++;
       saveData();
-      const channelName = `MUMU • Tickets ${String(ticketNumber).padStart(2, "0")}`;
+      const supportRoleIds = settings.supportRoleIds.filter(id => interaction.guild.roles.cache.has(id)); // ข้ามยศที่ถูกลบไปแล้ว
+      const channelName = `MUMU-Tickets ${String(ticketNumber).padStart(2, "0")}`;
       const channel = await interaction.guild.channels.create({
         name: channelName,
         type: ChannelType.GuildText,
@@ -376,21 +404,20 @@ client.on(Events.InteractionCreate, async interaction => {
           { id: interaction.guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
           { id: interaction.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles] },
           { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ManageChannels, PermissionFlagsBits.ManageMessages] },
-          ...(settings.supportRoleId ? [{ id: settings.supportRoleId, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ManageMessages] }] : [])
+          ...supportRoleIds.map(id => ({ id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ManageMessages] }))
         ]
       });
       const embed = new EmbedBuilder().setColor(0x5865F2)
         .setTitle(`${type.emoji} ${type.label}`)
-        .setDescription(`สวัสดี ${interaction.user}\nแอดมินจะเข้ามาดูแลคุณโดยเร็วที่สุด\n\n**รายละเอียด:** กรุณาพิมพ์ข้อมูลที่ต้องการติดต่อไว้ในห้องนี้`)
+        .setDescription(`สวัสดี ${interaction.user}\nรอแอดมิน หรือ owner มาตอบ ถ้ากดเล่นโดนหมดเวลา7วัน`)
         .addFields(
           { name: "ผู้เปิด Ticket", value: `${interaction.user}`, inline: true },
           { name: "ประเภท", value: type.label, inline: true },
-          { name: "สถานะ", value: "รอแอดมินตอบกลับ", inline: true }
         ).setTimestamp();
       await channel.send({
-        content: `${interaction.user}${settings.supportRoleId ? ` <@&${settings.supportRoleId}>` : ""}`,
+        content: `${interaction.user}${supportRoleIds.map(id => ` <@&${id}>`).join("")}`,
         embeds: [embed], components: ticketControls(false),
-        allowedMentions: { users: [interaction.user.id], roles: settings.supportRoleId ? [settings.supportRoleId] : [] }
+        allowedMentions: { users: [interaction.user.id], roles: supportRoleIds }
       });
       ticketCooldown.set(interaction.user.id, Date.now());
       await sendLog(interaction.guild, ` **เปิด Ticket**\nผู้เปิด: ${interaction.user} (\`${interaction.user.id}\`)\nประเภท: **${type.label}**\nห้อง: ${channel}`);
@@ -422,7 +449,7 @@ client.on(Events.InteractionCreate, async interaction => {
         } finally { closingChannels.delete(interaction.channelId); }
       }
       if (interaction.customId === "ticket:delete") {
-        if (!staff) return interaction.reply({ content: "เฉพาะทีมงานเท่านั้นที่ลบห้อง Ticket ได้", flags: MessageFlags.Ephemeral });
+        if (!staff) return interaction.reply({ content: "เฉพาะownerเท่านั้นที่ลบห้อง Ticket ได้", flags: MessageFlags.Ephemeral });
         await interaction.reply({ content: "กำลังลบห้อง Ticket...", flags: MessageFlags.Ephemeral });
         await sendLog(interaction.guild, ` **ลบ Ticket**\nผู้ลบ: ${interaction.user}\nเจ้าของ: <@${info.ownerId}>\nห้อง: #${interaction.channel.name}`);
         setTimeout(() => interaction.channel.delete(`Ticket deleted by ${interaction.user.tag}`).catch(console.error), 2500);
@@ -452,8 +479,19 @@ const commands = [
       .setDescription("ตั้งค่า Role แอดมิน")
       .addSubcommand(sub => sub
         .setName("tickets")
-        .setDescription("กำหนด Role ที่จะเห็นภายใน Ticket")
-        .addRoleOption(opt => opt.setName("role").setDescription("Role แอดมิน").setRequired(true))))
+        .setDescription("เพิ่ม Role ที่จะเห็นภายใน Ticket (เพิ่มได้หลายยศ)")
+        .addRoleOption(opt => opt.setName("role").setDescription("Role แอดมิน").setRequired(true))
+        .addRoleOption(opt => opt.setName("role2").setDescription("Role เพิ่มเติม"))
+        .addRoleOption(opt => opt.setName("role3").setDescription("Role เพิ่มเติม"))
+        .addRoleOption(opt => opt.setName("role4").setDescription("Role เพิ่มเติม"))
+        .addRoleOption(opt => opt.setName("role5").setDescription("Role เพิ่มเติม")))
+      .addSubcommand(sub => sub
+        .setName("remove")
+        .setDescription("ลบ Role ออกจากรายการแอดมิน Ticket")
+        .addRoleOption(opt => opt.setName("role").setDescription("Role ที่จะลบ").setRequired(true)))
+      .addSubcommand(sub => sub
+        .setName("list")
+        .setDescription("ดู Role แอดมิน Ticket ทั้งหมด")))
     .addSubcommandGroup(group => group
       .setName("log")
       .setDescription("ตั้งค่าห้อง Log")
