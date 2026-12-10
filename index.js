@@ -1,6 +1,7 @@
 require("dotenv").config();
 const fs = require("node:fs");
 const path = require("node:path");
+const http = require("node:http");
 const {
   Client, GatewayIntentBits, Partials, Events,
   EmbedBuilder, ActionRowBuilder, StringSelectMenuBuilder,
@@ -324,6 +325,71 @@ client.on(Events.InteractionCreate, async interaction => {
       else await interaction.reply({ content: message, ephemeral: true }).catch(() => {});
     }
   }
+});
+
+// Lightweight HTTP server for Render Web Service.
+// Render routes external HTTP requests to the PORT assigned in the environment.
+const PORT = Number(process.env.PORT) || 3000;
+
+const webServer = http.createServer((req, res) => {
+  const pathname = new URL(req.url || "/", "http://localhost").pathname;
+
+  if (pathname === "/health" || pathname === "/ping") {
+    const body = JSON.stringify({
+      status: "ok",
+      service: "MUMU Ticket Bot",
+      discord: client.isReady() ? "connected" : "connecting",
+      uptime_seconds: Math.floor(process.uptime())
+    });
+    res.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store"
+    });
+    return res.end(body);
+  }
+
+  if (pathname === "/") {
+    const discordStatus = client.isReady() ? "ออนไลน์" : "กำลังเชื่อมต่อ Discord";
+    const html = `<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MUMU Ticket Bot</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;
+    background:#111217;color:#f4f4f5;font-family:system-ui,sans-serif}
+    main{width:min(92%,480px);padding:32px;border:1px solid #343641;border-radius:20px;
+    background:#1b1c24;box-shadow:0 18px 55px #0006;text-align:center}
+    .dot{display:inline-block;width:10px;height:10px;border-radius:50%;
+    background:#35c982;margin-right:8px}h1{margin:0 0 12px;font-size:27px}
+    p{color:#b8bac5;line-height:1.7}.status{display:inline-flex;align-items:center;
+    padding:9px 15px;border-radius:999px;background:#26382f;color:#8de0b4}
+    a{color:#a9b5ff}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>MUMU • Ticket Bot</h1>
+    <div class="status"><span class="dot"></span>${discordStatus}</div>
+    <p>ระบบ Ticket กำลังทำงาน<br>หน้านี้ใช้ตรวจสอบสถานะ Web Service</p>
+    <p><a href="/health">ตรวจสอบ Health Status</a></p>
+  </main>
+</body>
+</html>`;
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store"
+    });
+    return res.end(html);
+  }
+
+  res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+  res.end("Not Found");
+});
+
+webServer.listen(PORT, "0.0.0.0", () => {
+  console.log(`MUMU Ticket web server listening on port ${PORT}`);
 });
 
 client.login(process.env.DISCORD_TOKEN);
